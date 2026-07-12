@@ -14,6 +14,8 @@ class MainWindow;
 }
 QT_END_NAMESPACE
 
+class QTextTable;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -40,19 +42,26 @@ private slots:
     void setTextDirectionLTR();
     void setTextDirectionRTL();
     void insertTable();
+    void insertImage();
     void setAlignLeft();
     void setAlignCenter();
     void setAlignRight();
+    void textBulletedList();
+    void textNumberedList();
+    void textNumberedListWithStart();
     void updatePageLayout();
     void zoomChanged(const QString &text);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
     void mergeFormatOnWordOrSelection(const QTextCharFormat &format);
     void updateUIFont();
     void saveUISettings();
+    void applyTableBorders(QTextTable *table);
+    void toggleList(int style, int startValue);
 
 private:
     Ui::MainWindow *ui;
@@ -70,6 +79,7 @@ private:
     QAction *actionTextDirectionLTR;
     QAction *actionTextDirectionRTL;
     QAction *actionInsertTable;
+    QAction *actionInsertImage;
     QAction *actionAlignLeft;
     QAction *actionAlignCenter;
     QAction *actionAlignRight;
@@ -84,5 +94,6 @@ private:
     QString currentFile;
     QString lastDirectory;
     int uiFontSize;
+    int defaultUIFontSize;
 };
 #endif // MAINWINDOW_H

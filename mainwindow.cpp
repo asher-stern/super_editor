@@ -28,6 +28,14 @@
 #include <QGridLayout>
 #include <QAbstractTextDocumentLayout>
 #include <QSignalBlocker>
+#include <QImage>
+#include <QKeyEvent>
+#include <QEvent>
+#include <QTextList>
+#include <QTextListFormat>
+#include <QTextBlock>
+#include <QInputDialog>
+#include <QToolButton>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -37,7 +45,8 @@ MainWindow::MainWindow(QWidget *parent)
     
     // Initialize UI font size
     QSettings settings("SuperEditor", "Settings");
-    uiFontSize = settings.value("uiFontSize", QApplication::font().pointSize()).toInt();
+    defaultUIFontSize = QApplication::font().pointSize();
+    uiFontSize = settings.value("uiFontSize", defaultUIFontSize).toInt();
     updateUIFont();
     
     // Load last directory from settings
@@ -62,6 +71,7 @@ MainWindow::MainWindow(QWidget *parent)
     textEdit->setStyleSheet("QTextEdit { background-color: white; border: 1px solid #777; }");
     textEdit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     textEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    textEdit->installEventFilter(this);
     
     layout->addWidget(textEdit, 0, 0, Qt::AlignCenter);
     container->setLayout(layout);
@@ -114,6 +124,10 @@ MainWindow::MainWindow(QWidget *parent)
     actionInsertTable = new QAction("&Table...", this);
     actionInsertTable->setShortcut(QKeySequence("Ctrl+T"));
     insertMenu->addAction(actionInsertTable);
+
+    actionInsertImage = new QAction("&Image...", this);
+    actionInsertImage->setShortcut(QKeySequence("Ctrl+Shift+I"));
+    insertMenu->addAction(actionInsertImage);
     
     // Options menu
     QMenu *optionsMenu = menuBar->addMenu("&Options");
@@ -190,6 +204,27 @@ MainWindow::MainWindow(QWidget *parent)
     toolBar->addAction(actionAlignRight);
     toolBar->addSeparator();
     
+    // List actions
+    QToolButton *bulletedListButton = new QToolButton(this);
+    bulletedListButton->setText("•");
+    bulletedListButton->setToolTip("Bulleted List");
+    bulletedListButton->setStyleSheet("QToolButton { border: 1px solid #c0c0c0; border-radius: 3px; margin: 1px; padding: 2px 6px; } QToolButton:hover { background-color: #e0e0e0; } QToolButton:pressed { background-color: #d0d0d0; }");
+    toolBar->addWidget(bulletedListButton);
+    
+    QToolButton *numberedListButton = new QToolButton(this);
+    numberedListButton->setText("1.");
+    numberedListButton->setToolTip("Numbered List (Default Start: 1)");
+    numberedListButton->setPopupMode(QToolButton::MenuButtonPopup);
+    numberedListButton->setStyleSheet("QToolButton { border: 1px solid #c0c0c0; border-radius: 3px; margin: 1px; padding: 2px 2px; } QToolButton:hover { background-color: #e0e0e0; } QToolButton:pressed { background-color: #d0d0d0; }");
+    
+    QMenu *numberedListMenu = new QMenu(numberedListButton);
+    QAction *actionSetStartValue = new QAction("Set Start Value...", this);
+    numberedListMenu->addAction(actionSetStartValue);
+    numberedListButton->setMenu(numberedListMenu);
+    toolBar->addWidget(numberedListButton);
+    
+    toolBar->addSeparator();
+    
     // Font size combo
     fontSizeCombo = new QComboBox(this);
     fontSizeCombo->addItem("8");
@@ -235,6 +270,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(actionSaveAs, &QAction::triggered, this, &MainWindow::saveFileAs);
     connect(actionExportPDF, &QAction::triggered, this, &MainWindow::exportToPDF);
     connect(actionInsertTable, &QAction::triggered, this, &MainWindow::insertTable);
+    connect(actionInsertImage, &QAction::triggered, this, &MainWindow::insertImage);
     connect(actionClose, &QAction::triggered, this, &MainWindow::closeFile);
     connect(actionExit, &QAction::triggered, this, &MainWindow::exitApp);
     connect(actionBold, &QAction::triggered, this, &MainWindow::textBold);
@@ -245,6 +281,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(actionAlignLeft, &QAction::triggered, this, &MainWindow::setAlignLeft);
     connect(actionAlignCenter, &QAction::triggered, this, &MainWindow::setAlignCenter);
     connect(actionAlignRight, &QAction::triggered, this, &MainWindow::setAlignRight);
+    connect(bulletedListButton, &QToolButton::clicked, this, &MainWindow::textBulletedList);
+    connect(numberedListButton, &QToolButton::clicked, this, &MainWindow::textNumberedList);
+    connect(actionSetStartValue, &QAction::triggered, this, &MainWindow::textNumberedListWithStart);
     connect(fontSizeCombo, &QComboBox::currentTextChanged, this, &MainWindow::fontSizeChanged);
     connect(zoomCombo, &QComboBox::currentTextChanged, this, &MainWindow::zoomChanged);
     connect(textEdit->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, &MainWindow::updatePageLayout);
@@ -533,6 +572,36 @@ void MainWindow::exportToPDF()
     updatePageLayout();
 }
 
+void MainWindow::insertImage()
+{
+    QString fileName = QFileDialog::getOpenFileName(this, "Insert Image", lastDirectory,
+                                                   "Images (*.png *.jpg *.jpeg);;PNG Files (*.png);;JPEG Files (*.jpg *.jpeg)");
+    if (fileName.isEmpty()) {
+        return;
+    }
+
+    QFileInfo fileInfo(fileName);
+    lastDirectory = fileInfo.absolutePath();
+    QSettings settings("SuperEditor", "Settings");
+    settings.setValue("lastDirectory", lastDirectory);
+
+    QImage image(fileName);
+    if (image.isNull()) {
+        QMessageBox::warning(this, "Error", "Could not load the selected image.");
+        return;
+    }
+
+    // Scale the image to fit within the page margins if it's too wide
+    qreal maxWidth = textEdit->document()->pageSize().width() - 2 * textEdit->document()->documentMargin();
+    if (maxWidth > 0 && image.width() > maxWidth) {
+        image = image.scaledToWidth(qRound(maxWidth), Qt::SmoothTransformation);
+    }
+
+    QTextCursor cursor = textEdit->textCursor();
+    cursor.insertImage(image);
+    textEdit->setTextCursor(cursor);
+}
+
 void MainWindow::insertTable()
 {
     QDialog dialog(this);
@@ -571,17 +640,83 @@ void MainWindow::insertTable()
         
         QTextTable *table = cursor.insertTable(rows, cols, tableFormat);
         if (table) {
-            for (int r = 0; r < rows; ++r) {
-                for (int c = 0; c < cols; ++c) {
-                    QTextTableCell cell = table->cellAt(r, c);
-                    QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
-                    cellFormat.setBorder(1);
-                    cellFormat.setBorderBrush(QBrush(Qt::black));
-                    cellFormat.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-                    cell.setFormat(cellFormat);
-                }
-            }
+            applyTableBorders(table);
+            textEdit->setTextCursor(table->cellAt(0, 0).firstCursorPosition());
+            textEdit->setFocus();
         }
+    }
+}
+
+void MainWindow::applyTableBorders(QTextTable *table)
+{
+    if (!table) {
+        return;
+    }
+    for (int r = 0; r < table->rows(); ++r) {
+        for (int c = 0; c < table->columns(); ++c) {
+            QTextTableCell cell = table->cellAt(r, c);
+            QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+            cellFormat.setBorder(1);
+            cellFormat.setBorderBrush(QBrush(Qt::black));
+            cellFormat.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            cell.setFormat(cellFormat);
+        }
+    }
+}
+
+void MainWindow::textBulletedList()
+{
+    toggleList(QTextListFormat::ListDisc, 1);
+}
+
+void MainWindow::textNumberedList()
+{
+    toggleList(QTextListFormat::ListDecimal, 1);
+}
+
+void MainWindow::textNumberedListWithStart()
+{
+    bool ok;
+    int startValue = QInputDialog::getInt(this, "Set Numbered List Start",
+                                         "Start value:", 1, 1, 9999, 1, &ok);
+    if (ok) {
+        toggleList(QTextListFormat::ListDecimal, startValue);
+    }
+}
+
+void MainWindow::toggleList(int style, int startValue)
+{
+    QTextCursor cursor = textEdit->textCursor();
+    QTextList *list = cursor.currentList();
+    
+    if (list && list->format().style() == style && (style != QTextListFormat::ListDecimal || list->format().start() == startValue)) {
+        // Toggle OFF: convert all selected blocks back to regular paragraphs
+        cursor.beginEditBlock();
+        QTextBlock startBlock = textEdit->document()->findBlock(cursor.selectionStart());
+        QTextBlock endBlock = textEdit->document()->findBlock(cursor.selectionEnd());
+        
+        QTextBlock block = startBlock;
+        while (block.isValid()) {
+            QTextList *blockList = block.textList();
+            if (blockList) {
+                blockList->remove(block);
+            }
+            if (block == endBlock)
+                break;
+            block = block.next();
+        }
+        cursor.endEditBlock();
+    } else {
+        // Toggle ON / Change Style: format as requested list style
+        cursor.beginEditBlock();
+        QTextListFormat format;
+        format.setStyle(static_cast<QTextListFormat::Style>(style));
+        if (style == QTextListFormat::ListDecimal) {
+            format.setStart(startValue);
+            format.setNumberSuffix(QString(QChar(0x200E)) + ". ");
+        }
+        cursor.createList(format);
+        cursor.endEditBlock();
     }
 }
 
@@ -716,7 +851,7 @@ void MainWindow::decreaseUIFontSize()
 
 void MainWindow::resetUIFontSize()
 {
-    uiFontSize = QApplication::font().pointSize();
+    uiFontSize = defaultUIFontSize;
     updateUIFont();
     saveUISettings();
 }
@@ -799,4 +934,35 @@ void MainWindow::resizeEvent(QResizeEvent *event)
             zoomChanged(zoomText);
         }
     }
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *event)
+{
+    if (obj == textEdit && event->type() == QEvent::KeyPress) {
+        QKeyEvent *keyEvent = static_cast<QKeyEvent*>(event);
+        if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
+            QTextCursor cursor = textEdit->textCursor();
+            QTextTable *table = cursor.currentTable();
+            if (table) {
+                QTextTableCell cell = table->cellAt(cursor);
+                int currentRow = cell.row();
+                int currentCol = cell.column();
+                int nextRow = currentRow;
+                int nextCol = currentCol + 1;
+                if (nextCol >= table->columns()) {
+                    nextCol = 0;
+                    nextRow = currentRow + 1;
+                }
+                if (nextRow >= table->rows()) {
+                    table->appendRows(1);
+                    applyTableBorders(table);
+                    nextRow = table->rows() - 1;
+                    nextCol = 0;
+                }
+                textEdit->setTextCursor(table->cellAt(nextRow, nextCol).firstCursorPosition());
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(obj, event);
 }
