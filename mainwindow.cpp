@@ -355,19 +355,44 @@ void MainWindow::exitApp()
     QApplication::quit();
 }
 
-void MainWindow::openFile()
+void MainWindow::loadFile(const QString &filePath)
 {
-    QString fileName = QFileDialog::getOpenFileName(this, "Open File", lastDirectory, 
-                                                   "ODT Files (*.odt);;HTML Files (*.html);;All Files (*)");
-    if (fileName.isEmpty()) {
+    QString fileName = filePath;
+    
+    // Convert relative path to absolute if needed
+    QFileInfo fileInfo(fileName);
+    if (fileInfo.isRelative()) {
+        fileName = fileInfo.absoluteFilePath();
+    }
+    
+    // Check if file exists
+    if (!QFile::exists(fileName)) {
+        QMessageBox::critical(this, "Error", "File does not exist: " + fileName);
         return;
     }
     
     // Save the directory for future use
-    QFileInfo fileInfo(fileName);
     lastDirectory = fileInfo.absolutePath();
     QSettings settings("SuperEditor", "Settings");
     settings.setValue("lastDirectory", lastDirectory);
+    
+    if (fileName.endsWith(".txt", Qt::CaseInsensitive)) {
+        // Handle plain text files
+        QFile file(fileName);
+        if (!file.open(QIODevice::ReadOnly)) {
+            QMessageBox::critical(this, "Error", "Could not open file for reading");
+            return;
+        }
+        
+        QByteArray data = file.readAll();
+        file.close();
+        
+        QString content = QString::fromUtf8(data);
+        textEdit->setPlainText(content);
+        currentFile = fileName;
+        setWindowTitle("Super Editor - " + QFileInfo(fileName).fileName());
+        return;
+    }
     
     if (fileName.endsWith(".odt", Qt::CaseInsensitive)) {
         // Check if pandoc is installed
@@ -454,6 +479,17 @@ void MainWindow::openFile()
     setWindowTitle("Super Editor - " + QFileInfo(fileName).fileName());
 }
 
+void MainWindow::openFile()
+{
+    QString fileName = QFileDialog::getOpenFileName(this, "Open File", lastDirectory, 
+                                                   "ODT Files (*.odt);;HTML Files (*.html);;Text Files (*.txt);;All Files (*)");
+    if (fileName.isEmpty()) {
+        return;
+    }
+    
+    loadFile(fileName);
+}
+
 void MainWindow::saveFile()
 {
     if (currentFile.isEmpty()) {
@@ -507,6 +543,16 @@ void MainWindow::saveFile()
                                  "Error: " + errorOutput);
             return;
         }
+    } else if (currentFile.endsWith(".txt", Qt::CaseInsensitive)) {
+        // Handle plain text files
+        QFile file(currentFile);
+        if (!file.open(QIODevice::WriteOnly)) {
+            QMessageBox::critical(this, "Error", "Could not save file");
+            return;
+        }
+        QString text = textEdit->toPlainText();
+        file.write(text.toUtf8());
+        file.close();
     } else {
         QFile file(currentFile);
         if (!file.open(QIODevice::WriteOnly)) {
@@ -525,7 +571,7 @@ void MainWindow::saveFile()
 void MainWindow::saveFileAs()
 {
     QString fileName = QFileDialog::getSaveFileName(this, "Save File", lastDirectory, 
-                                                   "ODT Files (*.odt);;HTML Files (*.html);;All Files (*)");
+                                                   "ODT Files (*.odt);;HTML Files (*.html);;Text Files (*.txt);;All Files (*)");
     if (fileName.isEmpty()) {
         return;
     }
