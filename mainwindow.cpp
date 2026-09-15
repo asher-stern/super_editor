@@ -735,7 +735,13 @@ void MainWindow::toggleList(int style, int startValue)
     QTextCursor cursor = textEdit->textCursor();
     QTextList *list = cursor.currentList();
     
-    if (list && list->format().style() == style && (style != QTextListFormat::ListDecimal || list->format().start() == startValue)) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    bool isSameStart = (style != QTextListFormat::ListDecimal || list->format().start() == startValue);
+#else
+    bool isSameStart = true;
+#endif
+
+    if (list && list->format().style() == style && isSameStart) {
         // Toggle OFF: convert all selected blocks back to regular paragraphs
         cursor.beginEditBlock();
         QTextBlock startBlock = textEdit->document()->findBlock(cursor.selectionStart());
@@ -758,7 +764,9 @@ void MainWindow::toggleList(int style, int startValue)
         QTextListFormat format;
         format.setStyle(static_cast<QTextListFormat::Style>(style));
         if (style == QTextListFormat::ListDecimal) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
             format.setStart(startValue);
+#endif
             format.setNumberSuffix(QString(QChar(0x200E)) + ". ");
         }
         cursor.createList(format);
